@@ -1,0 +1,36 @@
+services:
+  collector:
+    build: .
+    container_name: funding-collector
+    restart: unless-stopped
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+    environment:
+      - DB_PATH=/app/data/funding.db
+      - TZ=UTC
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sqlite3; sqlite3.connect('/app/data/funding.db').execute('SELECT 1')"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+
+  api:
+    build: .
+    container_name: funding-api
+    restart: unless-stopped
+    ports:
+      - "12006:12006"
+    volumes:
+      - ./data:/app/data:ro
+    environment:
+      - DB_PATH=/app/data/funding.db
+      - TZ=UTC
+    entrypoint: ["python", "-m", "uvicorn", "api:app", "--host", "0.0.0.0", "--port", "12006"]
+    depends_on:
+      - collector
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:12006/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
