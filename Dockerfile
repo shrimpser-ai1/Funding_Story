@@ -27,6 +27,6 @@ ENV PYTHONUNBUFFERED=1
 
 VOLUME ["/app/data", "/app/logs"]
 
-EXPOSE 8000
+EXPOSE 12006
 
 ENTRYPOINT ["./docker-entrypoint.sh"]
