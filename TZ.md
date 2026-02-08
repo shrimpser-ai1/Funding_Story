@@ -9,7 +9,8 @@
 ## 1. Цель
 
 Расширить систему сбора funding rates:
-- Добавить 3 новые биржи: **OKX**, **Gate.io**, **Hyperliquid**
+- Добавить 2 новые биржи: **Gate.io**, **Hyperliquid**
+- **OKX исключена** — API не предоставляет историю funding rates (только текущие данные)
 - Расширить список символов: добавить **DOGE, AVAX, LINK, DOT, MATIC, ADA, ATOM**
 - Сохранить совместимость с существующей архитектурой (BaseExchange, aiosqlite + raw SQL, UPSERT, async generators)
 

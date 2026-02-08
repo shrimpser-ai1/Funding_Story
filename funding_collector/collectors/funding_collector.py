@@ -1,6 +1,6 @@
 """Main funding rate collector logic."""
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from ..config.settings import (
@@ -99,11 +99,11 @@ class FundingCollector:
                 start_time = int(datetime.strptime(exchange_start, "%Y-%m-%d").timestamp() * 1000)
             else:
                 start_time = START_TIMESTAMP
-            start_date = datetime.utcfromtimestamp(start_time / 1000)
+            start_date = datetime.fromtimestamp(start_time / 1000, tz=timezone.utc)
             logger.info(f"Starting {symbol} from {start_date.strftime('%Y-%m-%d')}")
 
         # End time is now
-        end_time = datetime_to_ms(datetime.utcnow())
+        end_time = datetime_to_ms(datetime.now(timezone.utc))
 
         # Update sync status
         await SyncStatusModel.upsert_status(exchange, symbol, "in_progress")

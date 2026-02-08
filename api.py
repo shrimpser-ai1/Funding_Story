@@ -1,7 +1,7 @@
 """REST API for funding rate data."""
 import os
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from contextlib import contextmanager
 
@@ -240,7 +240,7 @@ def get_stats(
     Возвращает: count, avg, min, max для каждой пары биржа/символ.
     """
     conditions = ["funding_time >= ?"]
-    start_date = (datetime.utcnow() - timedelta(days=days)).strftime("%Y-%m-%d")
+    start_date = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
     params = [start_date]
 
     if exchange:
@@ -304,7 +304,7 @@ def get_history(
     - 1d: дневные средние
     - 1w: недельные средние
     """
-    start_date = (datetime.utcnow() - timedelta(days=days)).strftime("%Y-%m-%d")
+    start_date = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
 
     if interval == "8h":
         group_expr = "funding_time"
@@ -354,7 +354,7 @@ def compare_exchanges(
     days: int = Query(7, ge=1, le=90, description="Период в днях"),
 ):
     """Сравнение funding rates между биржами для одного символа."""
-    start_date = (datetime.utcnow() - timedelta(days=days)).strftime("%Y-%m-%d")
+    start_date = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
 
     with get_db() as conn:
         cur = conn.cursor()

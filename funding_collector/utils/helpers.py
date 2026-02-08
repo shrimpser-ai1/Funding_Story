@@ -1,5 +1,5 @@
 """Helper utilities for funding rate collector."""
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -7,8 +7,8 @@ from ..config.settings import MAX_FUNDING_RATE, MIN_FUNDING_RATE
 
 
 def ms_to_datetime(timestamp_ms: int) -> datetime:
-    """Convert millisecond timestamp to naive UTC datetime (for PostgreSQL TIMESTAMP)."""
-    return datetime.utcfromtimestamp(timestamp_ms / 1000)
+    """Convert millisecond timestamp to UTC datetime."""
+    return datetime.fromtimestamp(timestamp_ms / 1000, tz=timezone.utc)
 
 
 def datetime_to_ms(dt: datetime) -> int:
@@ -33,7 +33,7 @@ def validate_funding_rate(rate: Decimal) -> bool:
 
 def validate_funding_time(funding_time: datetime) -> bool:
     """Check if funding time is not in the future."""
-    return funding_time <= datetime.utcnow()
+    return funding_time <= datetime.now(timezone.utc)
 
 
 def format_progress(current: int, total: int, symbol: str) -> str:
@@ -49,7 +49,7 @@ def calculate_eta(start_time: datetime, current: int, total: int) -> str:
     if current == 0 or total == 0:
         return "calculating..."
 
-    elapsed = (datetime.utcnow() - start_time).total_seconds()
+    elapsed = (datetime.now(timezone.utc) - start_time).total_seconds()
     rate = current / elapsed
     remaining = total - current
     eta_seconds = remaining / rate if rate > 0 else 0

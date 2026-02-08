@@ -18,6 +18,8 @@ class Database:
             cls._connection.row_factory = aiosqlite.Row
             # Enable foreign keys
             await cls._connection.execute("PRAGMA foreign_keys = ON")
+            # Enable WAL mode for concurrent reads during writes
+            await cls._connection.execute("PRAGMA journal_mode=WAL")
         return cls._connection
 
     @classmethod

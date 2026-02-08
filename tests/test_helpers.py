@@ -1,6 +1,6 @@
 """Tests for helper utilities."""
 import pytest
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from funding_collector.utils.helpers import (
@@ -22,7 +22,7 @@ class TestMsToDatetime:
 
     def test_zero(self):
         result = ms_to_datetime(0)
-        assert result == datetime(1970, 1, 1)
+        assert result == datetime(1970, 1, 1, tzinfo=timezone.utc)
 
     def test_precision(self):
         # Should handle milliseconds correctly
@@ -97,9 +97,9 @@ class TestValidateFundingRate:
 
 class TestValidateFundingTime:
     def test_past_time_valid(self):
-        dt = datetime(2020, 1, 1)
+        dt = datetime(2020, 1, 1, tzinfo=timezone.utc)
         assert validate_funding_time(dt) is True
 
     def test_future_time_invalid(self):
-        dt = datetime(2099, 1, 1)
+        dt = datetime(2099, 1, 1, tzinfo=timezone.utc)
         assert validate_funding_time(dt) is False
