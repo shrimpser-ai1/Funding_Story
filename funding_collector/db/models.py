@@ -27,13 +27,21 @@ class FundingRateModel:
                 mark_price = EXCLUDED.mark_price
         """
 
+        def to_naive_utc(dt):
+            """Convert to naive UTC datetime for PostgreSQL TIMESTAMP WITHOUT TIMEZONE."""
+            if isinstance(dt, str):
+                dt = datetime.fromisoformat(dt.replace('Z', '+00:00'))
+            if dt.tzinfo is not None:
+                return dt.replace(tzinfo=None)
+            return dt
+
         args = [
             (
                 r["exchange"],
                 r["symbol"],
                 r["symbol_native"],
                 float(r["funding_rate"]),
-                r["funding_time"].isoformat() if isinstance(r["funding_time"], datetime) else r["funding_time"],
+                to_naive_utc(r["funding_time"]),
                 float(r["mark_price"]) if r.get("mark_price") else None,
             )
             for r in records
@@ -110,13 +118,17 @@ class SyncStatusModel:
         error_message: Optional[str] = None,
     ) -> None:
         """Insert or update sync status."""
-        now = datetime.now().isoformat()
+        now = datetime.utcnow()  # naive UTC
         started_at = now if status == "in_progress" else None
         completed_at = now if status == "completed" else None
 
-        last_time_str = None
+        # Convert to naive UTC for PostgreSQL TIMESTAMP WITHOUT TIMEZONE
+        last_time_val = None
         if last_funding_time:
-            last_time_str = last_funding_time.isoformat() if isinstance(last_funding_time, datetime) else last_funding_time
+            if last_funding_time.tzinfo is not None:
+                last_time_val = last_funding_time.replace(tzinfo=None)
+            else:
+                last_time_val = last_funding_time
 
         query = """
             INSERT INTO sync_status
@@ -140,7 +152,7 @@ class SyncStatusModel:
                 END
         """
         await Database.execute(
-            query, exchange, symbol, status, last_time_str, records_count,
+            query, exchange, symbol, status, last_time_val, records_count,
             error_message, started_at, completed_at
         )
 
