@@ -1,32 +1,41 @@
-"""REST API for funding rate data."""
+"""REST API for funding rate data (PostgreSQL async)."""
 import os
-import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Optional
-from contextlib import contextmanager
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Query, HTTPException
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import create_async_engine, AsyncEngine
+from sqlalchemy import text
 
-DB_PATH = os.getenv("DB_PATH", "funding.db")
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "postgresql+asyncpg://funding_user:funding_pass@localhost:5437/funding"
+)
+
+engine: AsyncEngine = None
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global engine
+    engine = create_async_engine(
+        DATABASE_URL,
+        pool_size=5,
+        max_overflow=10,
+        pool_pre_ping=True,
+    )
+    yield
+    await engine.dispose()
+
 
 app = FastAPI(
     title="Funding Rate API",
     description="API для получения исторических данных funding rate",
-    version="1.0.0",
+    version="2.0.0",
+    lifespan=lifespan,
 )
-
-
-@contextmanager
-def get_db():
-    """Database connection context manager."""
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    try:
-        yield conn
-    finally:
-        conn.close()
 
 
 # Response models
@@ -58,51 +67,52 @@ class HealthResponse(BaseModel):
 
 # Endpoints
 @app.get("/health", response_model=HealthResponse, tags=["System"])
-def health_check():
+async def health_check():
     """Проверка состояния сервиса."""
     try:
-        with get_db() as conn:
-            cur = conn.cursor()
-            cur.execute("SELECT COUNT(*) FROM funding_rates")
-            total = cur.fetchone()[0]
-            cur.execute("SELECT MAX(funding_time) FROM funding_rates")
-            last = cur.fetchone()[0]
+        async with engine.connect() as conn:
+            result = await conn.execute(text("SELECT COUNT(*) FROM funding_rates"))
+            total = result.scalar()
+            result = await conn.execute(text("SELECT MAX(funding_time) FROM funding_rates"))
+            last = result.scalar()
             return {
                 "status": "ok",
-                "database": DB_PATH,
+                "database": "postgresql",
                 "total_records": total,
-                "last_update": last,
+                "last_update": last.isoformat() if last else None,
             }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/exchanges", tags=["Info"])
-def get_exchanges():
+async def get_exchanges():
     """Список доступных бирж."""
-    with get_db() as conn:
-        cur = conn.cursor()
-        cur.execute("SELECT DISTINCT exchange FROM funding_rates ORDER BY exchange")
-        return [row[0] for row in cur.fetchall()]
+    async with engine.connect() as conn:
+        result = await conn.execute(
+            text("SELECT DISTINCT exchange FROM funding_rates ORDER BY exchange")
+        )
+        return [row[0] for row in result.fetchall()]
 
 
 @app.get("/symbols", tags=["Info"])
-def get_symbols(exchange: Optional[str] = None):
+async def get_symbols(exchange: Optional[str] = None):
     """Список доступных символов."""
-    with get_db() as conn:
-        cur = conn.cursor()
+    async with engine.connect() as conn:
         if exchange:
-            cur.execute(
-                "SELECT DISTINCT symbol FROM funding_rates WHERE exchange = ? ORDER BY symbol",
-                (exchange,)
+            result = await conn.execute(
+                text("SELECT DISTINCT symbol FROM funding_rates WHERE exchange = :exchange ORDER BY symbol"),
+                {"exchange": exchange}
             )
         else:
-            cur.execute("SELECT DISTINCT symbol FROM funding_rates ORDER BY symbol")
-        return [row[0] for row in cur.fetchall()]
+            result = await conn.execute(
+                text("SELECT DISTINCT symbol FROM funding_rates ORDER BY symbol")
+            )
+        return [row[0] for row in result.fetchall()]
 
 
 @app.get("/funding", tags=["Funding Rates"])
-def get_funding_rates(
+async def get_funding_rates(
     exchange: Optional[str] = Query(None, description="Фильтр по бирже"),
     symbol: Optional[str] = Query(None, description="Фильтр по символу (BTC, ETH, ...)"),
     start: Optional[str] = Query(None, description="Начало периода (YYYY-MM-DD)"),
@@ -118,62 +128,59 @@ def get_funding_rates(
     - /funding?exchange=binance&start=2024-01-01&end=2024-01-31
     """
     conditions = []
-    params = []
+    params = {}
 
     if exchange:
-        conditions.append("exchange = ?")
-        params.append(exchange.lower())
+        conditions.append("exchange = :exchange")
+        params["exchange"] = exchange.lower()
     if symbol:
-        conditions.append("symbol = ?")
-        params.append(symbol.upper())
+        conditions.append("symbol = :symbol")
+        params["symbol"] = symbol.upper()
     if start:
-        conditions.append("funding_time >= ?")
-        params.append(start)
+        conditions.append("funding_time >= :start")
+        params["start"] = start
     if end:
-        conditions.append("funding_time <= ?")
-        params.append(end + "T23:59:59")
+        conditions.append("funding_time <= :end")
+        params["end"] = end + "T23:59:59"
 
     where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
 
-    with get_db() as conn:
-        cur = conn.cursor()
-
+    async with engine.connect() as conn:
         # Get total count
-        cur.execute(f"SELECT COUNT(*) FROM funding_rates {where}", params)
-        total = cur.fetchone()[0]
+        result = await conn.execute(
+            text(f"SELECT COUNT(*) FROM funding_rates {where}"), params
+        )
+        total = result.scalar()
 
         # Get data
         if limit > 0:
-            cur.execute(
-                f"""
+            query = f"""
                 SELECT exchange, symbol, symbol_native, funding_rate, funding_time
                 FROM funding_rates
                 {where}
                 ORDER BY funding_time DESC
-                LIMIT ? OFFSET ?
-                """,
-                params + [limit, offset]
-            )
+                LIMIT :limit OFFSET :offset
+            """
+            params["limit"] = limit
+            params["offset"] = offset
         else:
-            cur.execute(
-                f"""
+            query = f"""
                 SELECT exchange, symbol, symbol_native, funding_rate, funding_time
                 FROM funding_rates
                 {where}
                 ORDER BY funding_time DESC
-                """,
-                params
-            )
+            """
 
+        result = await conn.execute(text(query), params)
         data = [
             {
-                "exchange": row["exchange"],
-                "symbol": row["symbol"],
-                "symbol_native": row["symbol_native"],
-                "funding_rate": row["funding_rate"],
-                "funding_time": row["funding_time"],
+                "exchange": row[0],
+                "symbol": row[1],
+                "symbol_native": row[2],
+                "funding_rate": row[3],
+                "funding_time": row[4].isoformat() if hasattr(row[4], 'isoformat') else row[4],
             }
-            for row in cur.fetchall()
+            for row in result.fetchall()
         ]
 
         return {
@@ -185,51 +192,49 @@ def get_funding_rates(
 
 
 @app.get("/funding/latest", tags=["Funding Rates"])
-def get_latest_funding(
+async def get_latest_funding(
     exchange: Optional[str] = Query(None, description="Фильтр по бирже"),
     symbol: Optional[str] = Query(None, description="Фильтр по символу"),
 ):
     """Получить последние funding rates для каждой пары биржа/символ."""
     conditions = []
-    params = []
+    params = {}
 
     if exchange:
-        conditions.append("exchange = ?")
-        params.append(exchange.lower())
+        conditions.append("exchange = :exchange")
+        params["exchange"] = exchange.lower()
     if symbol:
-        conditions.append("symbol = ?")
-        params.append(symbol.upper())
+        conditions.append("symbol = :symbol")
+        params["symbol"] = symbol.upper()
 
     where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
 
-    with get_db() as conn:
-        cur = conn.cursor()
-        cur.execute(
-            f"""
-            SELECT exchange, symbol, symbol_native, funding_rate, funding_time
-            FROM funding_rates
-            {where}
-            GROUP BY exchange, symbol
-            HAVING funding_time = MAX(funding_time)
-            ORDER BY exchange, symbol
-            """,
+    async with engine.connect() as conn:
+        result = await conn.execute(
+            text(f"""
+                SELECT DISTINCT ON (exchange, symbol)
+                    exchange, symbol, symbol_native, funding_rate, funding_time
+                FROM funding_rates
+                {where}
+                ORDER BY exchange, symbol, funding_time DESC
+            """),
             params
         )
 
         return [
             {
-                "exchange": row["exchange"],
-                "symbol": row["symbol"],
-                "symbol_native": row["symbol_native"],
-                "funding_rate": row["funding_rate"],
-                "funding_time": row["funding_time"],
+                "exchange": row[0],
+                "symbol": row[1],
+                "symbol_native": row[2],
+                "funding_rate": row[3],
+                "funding_time": row[4].isoformat() if hasattr(row[4], 'isoformat') else row[4],
             }
-            for row in cur.fetchall()
+            for row in result.fetchall()
         ]
 
 
 @app.get("/funding/stats", tags=["Analytics"])
-def get_stats(
+async def get_stats(
     exchange: Optional[str] = Query(None, description="Фильтр по бирже"),
     symbol: Optional[str] = Query(None, description="Фильтр по символу"),
     days: int = Query(30, ge=1, le=365, description="Период в днях"),
@@ -239,58 +244,57 @@ def get_stats(
 
     Возвращает: count, avg, min, max для каждой пары биржа/символ.
     """
-    conditions = ["funding_time >= ?"]
+    conditions = ["funding_time >= :start_date"]
     start_date = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
-    params = [start_date]
+    params = {"start_date": start_date}
 
     if exchange:
-        conditions.append("exchange = ?")
-        params.append(exchange.lower())
+        conditions.append("exchange = :exchange")
+        params["exchange"] = exchange.lower()
     if symbol:
-        conditions.append("symbol = ?")
-        params.append(symbol.upper())
+        conditions.append("symbol = :symbol")
+        params["symbol"] = symbol.upper()
 
     where = f"WHERE {' AND '.join(conditions)}"
 
-    with get_db() as conn:
-        cur = conn.cursor()
-        cur.execute(
-            f"""
-            SELECT
-                exchange,
-                symbol,
-                COUNT(*) as count,
-                AVG(funding_rate) as avg_rate,
-                MIN(funding_rate) as min_rate,
-                MAX(funding_rate) as max_rate,
-                MIN(funding_time) as first_date,
-                MAX(funding_time) as last_date
-            FROM funding_rates
-            {where}
-            GROUP BY exchange, symbol
-            ORDER BY exchange, symbol
-            """,
+    async with engine.connect() as conn:
+        result = await conn.execute(
+            text(f"""
+                SELECT
+                    exchange,
+                    symbol,
+                    COUNT(*) as count,
+                    AVG(funding_rate) as avg_rate,
+                    MIN(funding_rate) as min_rate,
+                    MAX(funding_rate) as max_rate,
+                    MIN(funding_time) as first_date,
+                    MAX(funding_time) as last_date
+                FROM funding_rates
+                {where}
+                GROUP BY exchange, symbol
+                ORDER BY exchange, symbol
+            """),
             params
         )
 
         return [
             {
-                "exchange": row["exchange"],
-                "symbol": row["symbol"],
-                "count": row["count"],
-                "avg_rate": row["avg_rate"],
-                "avg_rate_percent": round(row["avg_rate"] * 100, 6),
-                "min_rate": row["min_rate"],
-                "max_rate": row["max_rate"],
-                "first_date": row["first_date"][:10] if row["first_date"] else None,
-                "last_date": row["last_date"][:10] if row["last_date"] else None,
+                "exchange": row[0],
+                "symbol": row[1],
+                "count": row[2],
+                "avg_rate": row[3],
+                "avg_rate_percent": round(row[3] * 100, 6) if row[3] else 0,
+                "min_rate": row[4],
+                "max_rate": row[5],
+                "first_date": row[6].strftime("%Y-%m-%d") if row[6] else None,
+                "last_date": row[7].strftime("%Y-%m-%d") if row[7] else None,
             }
-            for row in cur.fetchall()
+            for row in result.fetchall()
         ]
 
 
 @app.get("/funding/history", tags=["Analytics"])
-def get_history(
+async def get_history(
     exchange: str = Query(..., description="Биржа"),
     symbol: str = Query(..., description="Символ"),
     interval: str = Query("1d", description="Интервал агрегации: 8h, 1d, 1w"),
@@ -310,67 +314,65 @@ def get_history(
         group_expr = "funding_time"
         time_expr = "funding_time"
     elif interval == "1d":
-        group_expr = "date(funding_time)"
-        time_expr = "date(funding_time)"
+        group_expr = "funding_time::date"
+        time_expr = "funding_time::date"
     elif interval == "1w":
-        group_expr = "strftime('%Y-%W', funding_time)"
-        time_expr = "date(funding_time, 'weekday 0', '-6 days')"
+        group_expr = "date_trunc('week', funding_time)"
+        time_expr = "date_trunc('week', funding_time)"
     else:
         raise HTTPException(status_code=400, detail="Invalid interval. Use: 8h, 1d, 1w")
 
-    with get_db() as conn:
-        cur = conn.cursor()
-        cur.execute(
-            f"""
-            SELECT
-                {time_expr} as time,
-                AVG(funding_rate) as avg_rate,
-                MIN(funding_rate) as min_rate,
-                MAX(funding_rate) as max_rate,
-                COUNT(*) as count
-            FROM funding_rates
-            WHERE exchange = ? AND symbol = ? AND funding_time >= ?
-            GROUP BY {group_expr}
-            ORDER BY time
-            """,
-            (exchange.lower(), symbol.upper(), start_date)
+    async with engine.connect() as conn:
+        result = await conn.execute(
+            text(f"""
+                SELECT
+                    {time_expr} as time,
+                    AVG(funding_rate) as avg_rate,
+                    MIN(funding_rate) as min_rate,
+                    MAX(funding_rate) as max_rate,
+                    COUNT(*) as count
+                FROM funding_rates
+                WHERE exchange = :exchange AND symbol = :symbol AND funding_time >= :start_date
+                GROUP BY {group_expr}
+                ORDER BY time
+            """),
+            {"exchange": exchange.lower(), "symbol": symbol.upper(), "start_date": start_date}
         )
 
         return [
             {
-                "time": row["time"],
-                "avg_rate": row["avg_rate"],
-                "min_rate": row["min_rate"],
-                "max_rate": row["max_rate"],
-                "count": row["count"],
+                "time": row[0].isoformat() if hasattr(row[0], 'isoformat') else str(row[0]),
+                "avg_rate": row[1],
+                "min_rate": row[2],
+                "max_rate": row[3],
+                "count": row[4],
             }
-            for row in cur.fetchall()
+            for row in result.fetchall()
         ]
 
 
 @app.get("/funding/compare", tags=["Analytics"])
-def compare_exchanges(
+async def compare_exchanges(
     symbol: str = Query(..., description="Символ для сравнения"),
     days: int = Query(7, ge=1, le=90, description="Период в днях"),
 ):
     """Сравнение funding rates между биржами для одного символа."""
     start_date = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
 
-    with get_db() as conn:
-        cur = conn.cursor()
-        cur.execute(
-            """
-            SELECT
-                exchange,
-                COUNT(*) as count,
-                AVG(funding_rate) as avg_rate,
-                SUM(funding_rate) as cumulative_rate
-            FROM funding_rates
-            WHERE symbol = ? AND funding_time >= ?
-            GROUP BY exchange
-            ORDER BY avg_rate DESC
-            """,
-            (symbol.upper(), start_date)
+    async with engine.connect() as conn:
+        result = await conn.execute(
+            text("""
+                SELECT
+                    exchange,
+                    COUNT(*) as count,
+                    AVG(funding_rate) as avg_rate,
+                    SUM(funding_rate) as cumulative_rate
+                FROM funding_rates
+                WHERE symbol = :symbol AND funding_time >= :start_date
+                GROUP BY exchange
+                ORDER BY avg_rate DESC
+            """),
+            {"symbol": symbol.upper(), "start_date": start_date}
         )
 
         return {
@@ -378,14 +380,14 @@ def compare_exchanges(
             "period_days": days,
             "exchanges": [
                 {
-                    "exchange": row["exchange"],
-                    "count": row["count"],
-                    "avg_rate": row["avg_rate"],
-                    "avg_rate_percent": round(row["avg_rate"] * 100, 6),
-                    "cumulative_rate": row["cumulative_rate"],
-                    "cumulative_percent": round(row["cumulative_rate"] * 100, 4),
+                    "exchange": row[0],
+                    "count": row[1],
+                    "avg_rate": row[2],
+                    "avg_rate_percent": round(row[2] * 100, 6) if row[2] else 0,
+                    "cumulative_rate": row[3],
+                    "cumulative_percent": round(row[3] * 100, 4) if row[3] else 0,
                 }
-                for row in cur.fetchall()
+                for row in result.fetchall()
             ]
         }
 

@@ -9,8 +9,17 @@ load_dotenv()
 # Project root directory
 PROJECT_ROOT = Path(__file__).parent.parent.parent
 
-# Database settings (SQLite)
-DB_PATH = os.getenv("DB_PATH", str(PROJECT_ROOT / "funding.db"))
+# Database settings (PostgreSQL)
+DB_HOST = os.getenv("DB_HOST", "localhost")
+DB_PORT = os.getenv("DB_PORT", "5437")
+DB_NAME = os.getenv("DB_NAME", "funding")
+DB_USER = os.getenv("DB_USER", "funding_user")
+DB_PASSWORD = os.getenv("DB_PASSWORD", "funding_pass")
+
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    f"postgresql+asyncpg://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
+)
 
 # Collection settings (global fallback, per-exchange dates override below)
 START_DATE = "2019-04-01"

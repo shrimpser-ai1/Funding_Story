@@ -12,7 +12,7 @@ COPY main.py .
 COPY update_funding.py .
 COPY api.py .
 
-RUN mkdir -p /app/data /app/logs
+RUN mkdir -p /app/logs
 
 # Cron: every hour at XX:00:10
 RUN echo "0 * * * * sleep 10 && cd /app && /usr/local/bin/python update_funding.py >> /app/logs/cron.log 2>&1" > /etc/cron.d/funding-cron \
@@ -22,10 +22,9 @@ RUN echo "0 * * * * sleep 10 && cd /app && /usr/local/bin/python update_funding.
 COPY docker-entrypoint.sh .
 RUN chmod +x docker-entrypoint.sh
 
-ENV DB_PATH=/app/data/funding.db
 ENV PYTHONUNBUFFERED=1
 
-VOLUME ["/app/data", "/app/logs"]
+VOLUME ["/app/logs"]
 
 EXPOSE 12006
 

@@ -1,18 +1,18 @@
-"""Database migrations for creating tables."""
-from ..config.settings import DB_PATH
+"""Database migrations for creating tables (PostgreSQL)."""
+from ..config.settings import DATABASE_URL
 from .connection import Database
 
 
 FUNDING_RATES_TABLE = """
 CREATE TABLE IF NOT EXISTS funding_rates (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id SERIAL PRIMARY KEY,
     exchange TEXT NOT NULL,
     symbol TEXT NOT NULL,
     symbol_native TEXT NOT NULL,
-    funding_rate REAL NOT NULL,
+    funding_rate DOUBLE PRECISION NOT NULL,
     funding_time TIMESTAMP NOT NULL,
-    mark_price REAL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    mark_price DOUBLE PRECISION,
+    created_at TIMESTAMP DEFAULT NOW(),
 
     UNIQUE(exchange, symbol, funding_time)
 );
@@ -26,7 +26,7 @@ FUNDING_RATES_INDEXES = [
 
 SYNC_STATUS_TABLE = """
 CREATE TABLE IF NOT EXISTS sync_status (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id SERIAL PRIMARY KEY,
     exchange TEXT NOT NULL,
     symbol TEXT NOT NULL,
     last_funding_time TIMESTAMP,
@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS sync_status (
 async def run_migrations() -> None:
     """Run all database migrations."""
     print(f"Running database migrations...")
-    print(f"  Database: {DB_PATH}")
+    print(f"  Database: {DATABASE_URL.split('@')[-1] if '@' in DATABASE_URL else DATABASE_URL}")
 
     # Create funding_rates table
     await Database.execute(FUNDING_RATES_TABLE)

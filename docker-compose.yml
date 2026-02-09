@@ -1,16 +1,42 @@
 services:
+  db:
+    image: postgres:16-alpine
+    container_name: funding-db
+    restart: unless-stopped
+    ports:
+      - "5437:5432"
+    environment:
+      - POSTGRES_DB=funding
+      - POSTGRES_USER=funding_user
+      - POSTGRES_PASSWORD=funding_pass
+    volumes:
+      - funding_pgdata:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U funding_user -d funding"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   collector:
     build: .
     container_name: funding-collector
     restart: unless-stopped
     volumes:
-      - ./data:/app/data
       - ./logs:/app/logs
     environment:
-      - DB_PATH=/app/data/funding.db
+      - DATABASE_URL=postgresql+asyncpg://funding_user:funding_pass@db:5432/funding
+      - DB_HOST=db
+      - DB_PORT=5432
+      - DB_NAME=funding
+      - DB_USER=funding_user
+      - DB_PASSWORD=funding_pass
       - TZ=UTC
+    depends_on:
+      db:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import sqlite3; sqlite3.connect('/app/data/funding.db').execute('SELECT 1')"]
+      test: ["CMD", "python", "-c", "import asyncpg; import asyncio; asyncio.run(asyncpg.connect('postgresql://funding_user:funding_pass@db:5432/funding'))"]
       interval: 60s
       timeout: 10s
       retries: 3
@@ -21,16 +47,18 @@ services:
     restart: unless-stopped
     ports:
       - "12006:12006"
-    volumes:
-      - ./data:/app/data:ro
     environment:
-      - DB_PATH=/app/data/funding.db
+      - DATABASE_URL=postgresql+asyncpg://funding_user:funding_pass@db:5432/funding
       - TZ=UTC
     entrypoint: ["python", "-m", "uvicorn", "api:app", "--host", "0.0.0.0", "--port", "12006"]
     depends_on:
-      - collector
+      db:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:12006/health')"]
       interval: 30s
       timeout: 10s
       retries: 3
+
+volumes:
+  funding_pgdata:

@@ -1,6 +1,5 @@
-"""Database models and queries for funding rates."""
+"""Database models and queries for funding rates (PostgreSQL)."""
 from datetime import datetime
-from decimal import Decimal
 from typing import Optional
 
 from .connection import Database
@@ -18,15 +17,14 @@ class FundingRateModel:
         if not records:
             return 0
 
-        # SQLite UPSERT syntax (requires SQLite 3.24+)
         query = """
             INSERT INTO funding_rates
                 (exchange, symbol, symbol_native, funding_rate, funding_time, mark_price)
             VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT (exchange, symbol, funding_time)
             DO UPDATE SET
-                funding_rate = excluded.funding_rate,
-                mark_price = excluded.mark_price
+                funding_rate = EXCLUDED.funding_rate,
+                mark_price = EXCLUDED.mark_price
         """
 
         args = [
@@ -112,7 +110,6 @@ class SyncStatusModel:
         error_message: Optional[str] = None,
     ) -> None:
         """Insert or update sync status."""
-        # Compute timestamps based on status
         now = datetime.now().isoformat()
         started_at = now if status == "in_progress" else None
         completed_at = now if status == "completed" else None
@@ -128,17 +125,17 @@ class SyncStatusModel:
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (exchange, symbol)
             DO UPDATE SET
-                status = excluded.status,
-                last_funding_time = COALESCE(excluded.last_funding_time, sync_status.last_funding_time),
-                records_count = COALESCE(excluded.records_count, sync_status.records_count),
-                error_message = excluded.error_message,
+                status = EXCLUDED.status,
+                last_funding_time = COALESCE(EXCLUDED.last_funding_time, sync_status.last_funding_time),
+                records_count = COALESCE(EXCLUDED.records_count, sync_status.records_count),
+                error_message = EXCLUDED.error_message,
                 started_at = CASE
-                    WHEN excluded.status = 'in_progress' AND sync_status.status != 'in_progress'
-                    THEN excluded.started_at
+                    WHEN EXCLUDED.status = 'in_progress' AND sync_status.status != 'in_progress'
+                    THEN EXCLUDED.started_at
                     ELSE sync_status.started_at
                 END,
                 completed_at = CASE
-                    WHEN excluded.status = 'completed' THEN excluded.completed_at
+                    WHEN EXCLUDED.status = 'completed' THEN EXCLUDED.completed_at
                     ELSE NULL
                 END
         """
